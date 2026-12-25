@@ -1,5 +1,7 @@
 # .NET MAUI: Shell tab icons keep their light color after a change to dark
 
+Repro for https://github.com/dotnet/maui/issues/42429.
+
 An `AppThemeBinding` on `FontImageSource.Color` sets the right color once and never follows a theme change when the icon belongs to a `ShellContent`, `Tab` or `Page`. The same icon in a `ToolbarItem`, `Image` or `Button` does. A brush in `Shadow.Brush` has the same problem.
 
 Needs only the .NET SDK 11.0.100 ([global.json](global.json)): no workload, device or emulator. Uses Microsoft.Maui.Controls 11.0.20. All code is in [Program.cs](Program.cs). It checks the property values, not the pixels on a device.
