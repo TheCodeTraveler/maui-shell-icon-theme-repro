@@ -69,7 +69,7 @@ index 4ab224b4..94d0a71d 100644
  
  		void OnImageSourceSourceChanged(object sender, EventArgs e)
 diff --git a/src/Controls/src/Core/Shadow.cs b/src/Controls/src/Core/Shadow.cs
-index 2b34935c..23e30af3 100644
+index 2b34935c..89a43872 100644
 --- a/src/Controls/src/Core/Shadow.cs
 +++ b/src/Controls/src/Core/Shadow.cs
 @@ -1,4 +1,5 @@
@@ -89,7 +89,7 @@ index 2b34935c..23e30af3 100644
  
  		/// <summary>Bindable property for <see cref="Offset"/>.</summary>
  		[BindableProperty<Point>]
-@@ -28,6 +31,31 @@ namespace Microsoft.Maui.Controls
+@@ -28,6 +31,30 @@ namespace Microsoft.Maui.Controls
  
  		internal MergedStyle MergedStyle => _mergedStyle ??= new MergedStyle(this);
  
@@ -103,6 +103,7 @@ index 2b34935c..23e30af3 100644
 +
 +			_brushChanged ??= (sender, e) => OnPropertyChanged(nameof(Brush));
 +			_brushProxy ??= new();
++			TrackWeakEventProxy(_brushProxy);
 +			_brushProxy.Subscribe(brush, _brushChanged);
 +			AddResourceScopeChangedListener(brush.ParentResourcesChangedHandler);
 +		}
@@ -113,10 +114,8 @@ index 2b34935c..23e30af3 100644
 +				return;
 +
 +			((IElementDefinition)this).RemoveResourcesChangedListener(brush.ParentResourcesChangedHandler);
-+			_brushProxy?.Unsubscribe();
++			_brushProxy?.Detach();
 +		}
-+
-+		~Shadow() => _brushProxy?.Unsubscribe();
 +
  		public Shadow()
  		{
