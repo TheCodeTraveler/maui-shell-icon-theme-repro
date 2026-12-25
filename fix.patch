@@ -1,5 +1,24 @@
+diff --git a/src/Controls/src/Core/Element/Element.cs b/src/Controls/src/Core/Element/Element.cs
+index 320e1c05..b7d64083 100644
+--- a/src/Controls/src/Core/Element/Element.cs
++++ b/src/Controls/src/Core/Element/Element.cs
+@@ -427,6 +427,14 @@ namespace Microsoft.Maui.Controls
+ 		internal void AddResourceScopeChangedListener(Action<object, ResourcesChangedEventArgs> onchanged, bool includeRemovals = false)
+ 			=> AddResourcesChangedListener(onchanged, includeRemovals, resourceScopeAware: true);
+ 
++		/// <summary>Passes on this element's resources, now and whenever they change, to a value that has no <see cref="Parent"/>.</summary>
++		internal void PassResourcesTo(Action<object, ResourcesChangedEventArgs> onchanged)
++		{
++			if (this.HasResourceScope())
++				onchanged(this, ResourceScopeChangedEventArgs.Create(this, _resourceKeyResolver ??= ResolveResourceKey));
++			AddResourceScopeChangedListener(onchanged);
++		}
++
+ 		internal void AddTemplateResourcesChangedListener(ElementTemplate template)
+ 			=> AddResourcesChangedListener(template, includeRemovals: true, resourceScopeAware: false);
+ 
 diff --git a/src/Controls/src/Core/ImageSource.cs b/src/Controls/src/Core/ImageSource.cs
-index c88771d8..92fe447a 100644
+index c88771d8..15fd92d8 100644
 --- a/src/Controls/src/Core/ImageSource.cs
 +++ b/src/Controls/src/Core/ImageSource.cs
 @@ -5,6 +5,7 @@ using System.IO;
@@ -28,7 +47,7 @@ index c88771d8..92fe447a 100644
 +
 +			if (newValue is ImageSource newSource)
 +			{
-+				owner.AddResourceScopeChangedListener(newSource._ownerResourcesChangedHandler ??= newSource.OnParentResourcesChanged);
++				owner.PassResourcesTo(newSource._ownerResourcesChangedHandler ??= newSource.OnParentResourcesChanged);
 +				newSource.SourceChanged += onSourceChanged;
 +			}
 +		}
@@ -69,7 +88,7 @@ index 4ab224b4..94d0a71d 100644
  
  		void OnImageSourceSourceChanged(object sender, EventArgs e)
 diff --git a/src/Controls/src/Core/Shadow.cs b/src/Controls/src/Core/Shadow.cs
-index 2b34935c..89a43872 100644
+index 2b34935c..c182b76f 100644
 --- a/src/Controls/src/Core/Shadow.cs
 +++ b/src/Controls/src/Core/Shadow.cs
 @@ -1,4 +1,5 @@
@@ -101,11 +120,11 @@ index 2b34935c..89a43872 100644
 +			if (Brush is not Brush brush || brush is ImmutableBrush)
 +				return;
 +
++			PassResourcesTo(brush.ParentResourcesChangedHandler);
 +			_brushChanged ??= (sender, e) => OnPropertyChanged(nameof(Brush));
 +			_brushProxy ??= new();
 +			TrackWeakEventProxy(_brushProxy);
 +			_brushProxy.Subscribe(brush, _brushChanged);
-+			AddResourceScopeChangedListener(brush.ParentResourcesChangedHandler);
 +		}
 +
 +		void StopNotifyingBrushChanges()
@@ -160,10 +179,10 @@ index f0a2dbc9..7e5aad71 100644
  		/// <summary>Bindable property for <see cref="DragStartedCommand"/>. This is a bindable property.</summary>
  		[BindableProperty<ICommand>]
 diff --git a/src/Controls/tests/Core.UnitTests/AppThemeTests.cs b/src/Controls/tests/Core.UnitTests/AppThemeTests.cs
-index e56d7377..82f10d67 100644
+index e56d7377..11d1f5d7 100644
 --- a/src/Controls/tests/Core.UnitTests/AppThemeTests.cs
 +++ b/src/Controls/tests/Core.UnitTests/AppThemeTests.cs
-@@ -46,6 +46,95 @@ namespace Microsoft.Maui.Controls.Core.UnitTests
+@@ -46,6 +46,108 @@ namespace Microsoft.Maui.Controls.Core.UnitTests
  			Assert.Equal(Colors.Red, label.TextColor);
  		}
  
@@ -214,6 +233,19 @@ index e56d7377..82f10d67 100644
 +
 +			second.Icon = null;
 +			SetAppTheme(AppTheme.Dark);
++
++			Assert.Equal(Colors.Red, icon.Color);
++		}
++
++		[Fact]
++		public void IconThatIsSetAfterThemeChangeHasColorOfTheNewTheme()
++		{
++			var icon = CreateThemedIcon();
++			var content = new ShellContent { Content = new ContentPage() };
++			app.LoadPage(new Shell { Items = { content } });
++			SetAppTheme(AppTheme.Dark);
++
++			content.Icon = icon;
 +
 +			Assert.Equal(Colors.Red, icon.Color);
 +		}
