@@ -1,0 +1,99 @@
+name: repro
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  bug:
+    name: "bug: icons and the shadow keep their light color"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: "The colors stay light after the change to dark"
+        run: |
+          dotnet run -c Release -- bug | tee run.log
+          grep -Fx 'bug: ShellContent.Icon in XAML | light = #000000 | after the change to dark = #000000' run.log
+          grep -Fx 'bug: Icon of its Tab | light = #000000 | after the change to dark = #000000' run.log
+          grep -Fx 'bug: Page.IconImageSource | light = #000000 | after the change to dark = #000000' run.log
+          grep -Fx 'bug: Page.BackgroundImageSource | light = #000000 | after the change to dark = #000000' run.log
+          grep -Fx 'bug: Slider.ThumbImageSource | light = #000000 | after the change to dark = #000000' run.log
+          grep -Fx 'bug: Shadow.Brush | light = #000000 | after the change to dark = #000000' run.log
+          test "$(grep -c "^bug: " run.log)" = 6
+
+  control:
+    name: "control: ToolbarItem, Image, Button, Stroke and Background change"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: "The colors follow the theme"
+        run: |
+          dotnet run -c Release -- control | tee run.log
+          grep -Fx 'control: ToolbarItem.IconImageSource in XAML | light = #000000 | after the change to dark = #FFFFFF' run.log
+          grep -Fx 'control: Image.Source | light = #000000 | after the change to dark = #FFFFFF' run.log
+          grep -Fx 'control: Button.ImageSource | light = #000000 | after the change to dark = #FFFFFF' run.log
+          grep -Fx 'control: Border.Stroke | light = #000000 | after the change to dark = #FFFFFF' run.log
+          grep -Fx 'control: VisualElement.Background | light = #000000 | after the change to dark = #FFFFFF' run.log
+          test "$(grep -c "^control: " run.log)" = 5
+
+  workaround:
+    name: "workaround: AppThemeBinding on Icon itself"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: "The colors follow the theme"
+        run: |
+          dotnet run -c Release -- workaround | tee run.log
+          grep -Fx 'workaround: ShellContent.Icon in XAML | light = #000000 | after the change to dark = #FFFFFF' run.log
+          grep -Fx 'workaround: Icon of its Tab | light = #000000 | after the change to dark = #FFFFFF' run.log
+          test "$(grep -c "^workaround: " run.log)" = 2
+
+  regression:
+    name: "regression: 8.0.14 works, 8.0.20 does not"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: "MAUI 8.0.14 follows the theme"
+        run: |
+          dotnet run -c Release -p:MauiVersion=8.0.14 -- bug | tee run.log
+          grep -Fx 'bug: ShellContent.Icon in XAML | light = #000000 | after the change to dark = #FFFFFF' run.log
+          grep -Fx 'bug: Icon of its Tab | light = #000000 | after the change to dark = #FFFFFF' run.log
+          grep -Fx 'bug: Page.IconImageSource | light = #000000 | after the change to dark = #FFFFFF' run.log
+          grep -Fx 'bug: Page.BackgroundImageSource | light = #000000 | after the change to dark = #FFFFFF' run.log
+          grep -Fx 'bug: Slider.ThumbImageSource | light = #000000 | after the change to dark = #FFFFFF' run.log
+          grep -Fx 'bug: Shadow.Brush | light = #000000 | after the change to dark = #FFFFFF' run.log
+          test "$(grep -c "^bug: " run.log)" = 6
+      - name: "MAUI 8.0.20 keeps the light colors"
+        run: |
+          dotnet run -c Release -p:MauiVersion=8.0.20 -- bug | tee run.log
+          grep -Fx 'bug: ShellContent.Icon in XAML | light = #000000 | after the change to dark = #000000' run.log
+          grep -Fx 'bug: Icon of its Tab | light = #000000 | after the change to dark = #000000' run.log
+          grep -Fx 'bug: Page.IconImageSource | light = #000000 | after the change to dark = #000000' run.log
+          grep -Fx 'bug: Page.BackgroundImageSource | light = #000000 | after the change to dark = #000000' run.log
+          grep -Fx 'bug: Slider.ThumbImageSource | light = #000000 | after the change to dark = #000000' run.log
+          grep -Fx 'bug: Shadow.Brush | light = #000000 | after the change to dark = #000000' run.log
+          test "$(grep -c "^bug: " run.log)" = 6

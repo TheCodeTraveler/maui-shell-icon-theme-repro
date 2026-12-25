@@ -1,0 +1,262 @@
+diff --git a/src/Controls/src/Core/ImageSource.cs b/src/Controls/src/Core/ImageSource.cs
+index c88771d8..92fe447a 100644
+--- a/src/Controls/src/Core/ImageSource.cs
++++ b/src/Controls/src/Core/ImageSource.cs
+@@ -5,6 +5,7 @@ using System.IO;
+ using System.Reflection;
+ using System.Threading;
+ using System.Threading.Tasks;
++using Microsoft.Maui.Controls.Internals;
+ 
+ namespace Microsoft.Maui.Controls
+ {
+@@ -104,6 +105,25 @@ namespace Microsoft.Maui.Controls
+ 			}
+ 		}
+ 
++		Action<object, ResourcesChangedEventArgs> _ownerResourcesChangedHandler;
++
++		// Several owners can share an image source, but it has only one Parent. So each owner passes on its resource changes
++		// instead, as Border does for its Stroke.
++		internal static void ChangeOwnedSource(Element owner, object oldValue, object newValue, EventHandler onSourceChanged)
++		{
++			if (oldValue is ImageSource oldSource)
++			{
++				((IElementDefinition)owner).RemoveResourcesChangedListener(oldSource._ownerResourcesChangedHandler);
++				oldSource.SourceChanged -= onSourceChanged;
++			}
++
++			if (newValue is ImageSource newSource)
++			{
++				owner.AddResourceScopeChangedListener(newSource._ownerResourcesChangedHandler ??= newSource.OnParentResourcesChanged);
++				newSource.SourceChanged += onSourceChanged;
++			}
++		}
++
+ 		WeakEventManager _weakEventManager;
+ 
+ 		// The only subscriber of SourceChanged, while there is no other: an image source usually belongs to one image, and a
+diff --git a/src/Controls/src/Core/Page/Page.cs b/src/Controls/src/Core/Page/Page.cs
+index 4ab224b4..94d0a71d 100644
+--- a/src/Controls/src/Core/Page/Page.cs
++++ b/src/Controls/src/Core/Page/Page.cs
+@@ -54,7 +54,8 @@ namespace Microsoft.Maui.Controls
+ 
+ 		/// <summary>Bindable property for <see cref="BackgroundImageSource"/>.</summary>
+ 		[BindableProperty<ImageSource>]
+-		public static readonly BindableProperty BackgroundImageSourceProperty = BindableProperty<ImageSource>.CreateCompatible(nameof(BackgroundImageSource), typeof(Page), default(ImageSource));
++		public static readonly BindableProperty BackgroundImageSourceProperty = BindableProperty<ImageSource>.CreateCompatible(nameof(BackgroundImageSource), typeof(Page), default(ImageSource),
++			propertyChanged: static (bindable, oldValue, newValue) => ImageSource.ChangeOwnedSource((Page)bindable, oldValue, newValue, ((Page)bindable).OnBackgroundImageSourceSourceChanged));
+ 
+ 		/// <summary>Bindable property for <see cref="Padding"/>.</summary>
+ 		[BindableProperty<Thickness>]
+@@ -999,11 +1000,13 @@ namespace Microsoft.Maui.Controls
+ 
+ 		static void OnImageSourceChanged(BindableObject bindable, object oldvalue, object newValue)
+ 		{
+-			if (oldvalue is ImageSource oldImageSource)
+-				oldImageSource.SourceChanged -= ((Page)bindable).OnImageSourceSourceChanged;
++			var page = (Page)bindable;
++			ImageSource.ChangeOwnedSource(page, oldvalue, newValue, page.OnImageSourceSourceChanged);
++		}
+ 
+-			if (newValue is ImageSource newImageSource)
+-				newImageSource.SourceChanged += ((Page)bindable).OnImageSourceSourceChanged;
++		void OnBackgroundImageSourceSourceChanged(object sender, EventArgs e)
++		{
++			OnPropertyChanged(BackgroundImageSourceProperty.PropertyName);
+ 		}
+ 
+ 		void OnImageSourceSourceChanged(object sender, EventArgs e)
+diff --git a/src/Controls/src/Core/Shadow.cs b/src/Controls/src/Core/Shadow.cs
+index 2b34935c..23e30af3 100644
+--- a/src/Controls/src/Core/Shadow.cs
++++ b/src/Controls/src/Core/Shadow.cs
+@@ -1,4 +1,5 @@
+ #nullable disable
++using System;
+ using Microsoft.Maui.Graphics;
+ 
+ namespace Microsoft.Maui.Controls
+@@ -15,7 +16,9 @@ namespace Microsoft.Maui.Controls
+ 
+ 		/// <summary>Bindable property for <see cref="Brush"/>.</summary>
+ 		[BindableProperty<Brush>]
+-		public static readonly BindableProperty BrushProperty = BindableProperty<Brush>.CreateCompatible(nameof(Brush), typeof(Shadow), Brush.Black);
++		public static readonly BindableProperty BrushProperty = BindableProperty<Brush>.CreateCompatible(nameof(Brush), typeof(Shadow), Brush.Black,
++			propertyChanging: static (bindable, oldValue, newValue) => ((Shadow)bindable).StopNotifyingBrushChanges(),
++			propertyChanged: static (bindable, oldValue, newValue) => ((Shadow)bindable).NotifyBrushChanges());
+ 
+ 		/// <summary>Bindable property for <see cref="Offset"/>.</summary>
+ 		[BindableProperty<Point>]
+@@ -28,6 +31,31 @@ namespace Microsoft.Maui.Controls
+ 
+ 		internal MergedStyle MergedStyle => _mergedStyle ??= new MergedStyle(this);
+ 
++		WeakBrushChangedProxy _brushProxy;
++		EventHandler _brushChanged;
++
++		void NotifyBrushChanges()
++		{
++			if (Brush is not Brush brush || brush is ImmutableBrush)
++				return;
++
++			_brushChanged ??= (sender, e) => OnPropertyChanged(nameof(Brush));
++			_brushProxy ??= new();
++			_brushProxy.Subscribe(brush, _brushChanged);
++			AddResourceScopeChangedListener(brush.ParentResourcesChangedHandler);
++		}
++
++		void StopNotifyingBrushChanges()
++		{
++			if (Brush is not Brush brush || brush is ImmutableBrush)
++				return;
++
++			((IElementDefinition)this).RemoveResourcesChangedListener(brush.ParentResourcesChangedHandler);
++			_brushProxy?.Unsubscribe();
++		}
++
++		~Shadow() => _brushProxy?.Unsubscribe();
++
+ 		public Shadow()
+ 		{
+ 			MergedStyle.RegisterImplicitStyles(this);
+diff --git a/src/Controls/src/Core/Shell/BaseShellItem.cs b/src/Controls/src/Core/Shell/BaseShellItem.cs
+index 3bac1cf4..1e88dc16 100644
+--- a/src/Controls/src/Core/Shell/BaseShellItem.cs
++++ b/src/Controls/src/Core/Shell/BaseShellItem.cs
+@@ -312,13 +312,17 @@ namespace Microsoft.Maui.Controls
+ 
+ 		static void OnIconChanged(BindableObject bindable, object oldValue, object newValue)
+ 		{
++			var shellItem = (BaseShellItem)bindable;
++			ImageSource.ChangeOwnedSource(shellItem, oldValue, newValue, shellItem.OnIconSourceChanged);
++
+ 			if (newValue == null || bindable.IsSet(FlyoutIconProperty))
+ 				return;
+ 
+-			var shellItem = (BaseShellItem)bindable;
+ 			shellItem.FlyoutIcon = (ImageSource)newValue;
+ 		}
+ 
++		void OnIconSourceChanged(object sender, EventArgs e) => OnPropertyChanged(IconProperty.PropertyName);
++
+ 		static void OnFlyoutItemIsVisibleChanged(BindableObject bindable, bool oldValue, bool newValue)
+ 		{
+ 			Shell.SetFlyoutItemIsVisible(bindable, newValue);
+diff --git a/src/Controls/src/Core/Slider/Slider.cs b/src/Controls/src/Core/Slider/Slider.cs
+index f0a2dbc9..7e5aad71 100644
+--- a/src/Controls/src/Core/Slider/Slider.cs
++++ b/src/Controls/src/Core/Slider/Slider.cs
+@@ -218,7 +218,10 @@ namespace Microsoft.Maui.Controls
+ 
+ 		/// <summary>Bindable property for <see cref="ThumbImageSource"/>. This is a bindable property.</summary>
+ 		[BindableProperty<ImageSource>]
+-		public static readonly BindableProperty ThumbImageSourceProperty = BindableProperty<ImageSource>.CreateCompatible(nameof(ThumbImageSource), typeof(Slider), default(ImageSource));
++		public static readonly BindableProperty ThumbImageSourceProperty = BindableProperty<ImageSource>.CreateCompatible(nameof(ThumbImageSource), typeof(Slider), default(ImageSource),
++			propertyChanged: static (bindable, oldValue, newValue) => ImageSource.ChangeOwnedSource((Slider)bindable, oldValue, newValue, ((Slider)bindable).OnThumbImageSourceSourceChanged));
++
++		void OnThumbImageSourceSourceChanged(object sender, EventArgs e) => OnPropertyChanged(ThumbImageSourceProperty.PropertyName);
+ 
+ 		/// <summary>Bindable property for <see cref="DragStartedCommand"/>. This is a bindable property.</summary>
+ 		[BindableProperty<ICommand>]
+diff --git a/src/Controls/tests/Core.UnitTests/AppThemeTests.cs b/src/Controls/tests/Core.UnitTests/AppThemeTests.cs
+index e56d7377..82f10d67 100644
+--- a/src/Controls/tests/Core.UnitTests/AppThemeTests.cs
++++ b/src/Controls/tests/Core.UnitTests/AppThemeTests.cs
+@@ -46,6 +46,95 @@ namespace Microsoft.Maui.Controls.Core.UnitTests
+ 			Assert.Equal(Colors.Red, label.TextColor);
+ 		}
+ 
++		static FontImageSource CreateThemedIcon()
++		{
++			var icon = new FontImageSource { Glyph = "A" };
++			icon.SetAppThemeColor(FontImageSource.ColorProperty, Colors.Green, Colors.Red);
++			return icon;
++		}
++
++		static int CountChanges(BindableObject bindable, string propertyName, Action change)
++		{
++			var count = 0;
++			void OnPropertyChanged(object sender, System.ComponentModel.PropertyChangedEventArgs e)
++			{
++				if (e.PropertyName == propertyName)
++					count++;
++			}
++
++			bindable.PropertyChanged += OnPropertyChanged;
++			change();
++			bindable.PropertyChanged -= OnPropertyChanged;
++			return count;
++		}
++
++		[Fact]
++		public void ThemeChangeUpdatesShellContentIconAndRaisesIconOfItsTab()
++		{
++			var icon = CreateThemedIcon();
++			var content = new ShellContent { Icon = icon, Content = new ContentPage() };
++			app.LoadPage(new Shell { Items = { content } });
++			var tab = (ShellSection)content.Parent;
++
++			var changes = CountChanges(tab, nameof(BaseShellItem.Icon), () => SetAppTheme(AppTheme.Dark));
++
++			Assert.Equal(Colors.Red, icon.Color);
++			Assert.Same(icon, tab.Icon);
++			Assert.Equal(1, changes);
++		}
++
++		[Fact]
++		public void ThemeChangeUpdatesIconThatIsSharedAfterOneOwnerDropsIt()
++		{
++			var icon = CreateThemedIcon();
++			var first = new ShellContent { Icon = icon, Content = new ContentPage() };
++			var second = new ShellContent { Icon = icon, Content = new ContentPage() };
++			app.LoadPage(new Shell { Items = { first, second } });
++
++			second.Icon = null;
++			SetAppTheme(AppTheme.Dark);
++
++			Assert.Equal(Colors.Red, icon.Color);
++		}
++
++		[Theory]
++		[InlineData(nameof(Page.IconImageSource))]
++		[InlineData(nameof(Page.BackgroundImageSource))]
++		[InlineData(nameof(Slider.ThumbImageSource))]
++		public void ThemeChangeUpdatesImageSourceOfOwner(string property)
++		{
++			var icon = CreateThemedIcon();
++			var slider = new Slider();
++			var page = new ContentPage { Content = slider };
++			BindableObject owner = property == nameof(Slider.ThumbImageSource) ? slider : page;
++			owner.SetValue(property switch
++			{
++				nameof(Page.IconImageSource) => Page.IconImageSourceProperty,
++				nameof(Page.BackgroundImageSource) => Page.BackgroundImageSourceProperty,
++				_ => Slider.ThumbImageSourceProperty,
++			}, icon);
++			app.LoadPage(page);
++
++			var changes = CountChanges(owner, property, () => SetAppTheme(AppTheme.Dark));
++
++			Assert.Equal(Colors.Red, icon.Color);
++			Assert.Equal(1, changes);
++		}
++
++		[Fact]
++		public void ThemeChangeUpdatesShadowBrushAndRaisesShadow()
++		{
++			var brush = new SolidColorBrush();
++			brush.SetAppThemeColor(SolidColorBrush.ColorProperty, Colors.Green, Colors.Red);
++			var label = new Label { Shadow = new Shadow { Brush = brush } };
++			app.LoadPage(new ContentPage { Content = label });
++
++			var changes = CountChanges(label, nameof(VisualElement.Shadow), () => SetAppTheme(AppTheme.Dark));
++
++			Assert.Equal(Colors.Red, brush.Color);
++			Assert.Equal(1, changes);
++		}
++
+ 		[Fact]
+ 		public void ThemeChangeUsingSetAppTheme()
+ 		{
